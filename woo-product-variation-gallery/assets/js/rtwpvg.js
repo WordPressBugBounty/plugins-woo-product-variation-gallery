@@ -2,6 +2,150 @@
 (function($) {
 	"use strict";
 	var rtwpvgInstanceUid = 0;
+	var RTWPVG_MAIN_EFFECTS = ["slide", "fade"];
+	var RTWPVG_THUMB_DIRECTIONS = ["horizontal", "vertical"];
+	var RTWPVG_BREAKPOINT_KEYS = [
+		0,
+		768,
+		992
+	];
+	var RTWPVG_MAIN_NAV = {
+		nextEl: ".rtwpvg-slider-next-arrow",
+		prevEl: ".rtwpvg-slider-prev-arrow"
+	};
+	var RTWPVG_THUMB_NAV = {
+		nextEl: ".rtwpvg-thumbnail-next-arrow",
+		prevEl: ".rtwpvg-thumbnail-prev-arrow"
+	};
+	/**
+	* Strict JSON boolean. Rejects truthy/falsy coercion ("false", 1, …).
+	*
+	* @param {*} value
+	* @param {boolean} fallback
+	* @return {boolean}
+	*/
+	function rtwpvgBool(value, fallback) {
+		return "boolean" === typeof value ? value : fallback;
+	}
+	/**
+	* Integer clamped into [min, max]. Non-integer input returns the fallback.
+	*
+	* @param {*} value
+	* @param {number} min
+	* @param {number} max
+	* @param {number} fallback
+	* @return {number}
+	*/
+	function rtwpvgIntClamp(value, min, max, fallback) {
+		if ("number" !== typeof value || !isFinite(value) || Math.floor(value) !== value) return fallback;
+		if (value < min) return min;
+		if (value > max) return max;
+		return value;
+	}
+	/**
+	* Strict integer in [min, max]. Non-integer OR out-of-range returns null so
+	* the caller can reject the whole entry (used for breakpoints).
+	*
+	* @param {*} value
+	* @param {number} min
+	* @param {number} max
+	* @return {number|null}
+	*/
+	function rtwpvgIntStrict(value, min, max) {
+		if ("number" !== typeof value || !isFinite(value) || Math.floor(value) !== value) return null;
+		return value >= min && value <= max ? value : null;
+	}
+	/**
+	* String restricted to an allowlist of values.
+	*
+	* @param {*} value
+	* @param {Array.<string>} allowed
+	* @param {string} fallback
+	* @return {string}
+	*/
+	function rtwpvgEnum(value, allowed, fallback) {
+		return "string" === typeof value && -1 !== allowed.indexOf(value) ? value : fallback;
+	}
+	/**
+	* Rebuild the thumbnail breakpoints map from scratch. Only the three
+	* plugin-generated keys (0, 768, 992) are allowed, each rebuilt to exactly
+	* { slidesPerView, slidesPerGroup } as strict integers in 1..20. Any
+	* unexpected key, nested property or invalid value drops the entry.
+	*
+	* @param {*} raw
+	* @return {Object}
+	*/
+	function rtwpvgBuildBreakpoints(raw) {
+		var out = {};
+		if (!raw || "object" !== typeof raw) return out;
+		for (var i = 0; i < RTWPVG_BREAKPOINT_KEYS.length; i++) {
+			var key = RTWPVG_BREAKPOINT_KEYS[i];
+			var entry = raw[key];
+			if (!entry || "object" !== typeof entry) continue;
+			var spv = rtwpvgIntStrict(entry.slidesPerView, 1, 20);
+			var spg = rtwpvgIntStrict(entry.slidesPerGroup, 1, 20);
+			if (null === spv || null === spg) continue;
+			out[key] = {
+				slidesPerView: spv,
+				slidesPerGroup: spg
+			};
+		}
+		return out;
+	}
+	/**
+	* Build a trusted main-slider configuration from untrusted DOM options.
+	* Only allowlisted keys are copied; everything else (virtual, a11y,
+	* injectStyles, render*, on, DOM thumbs/navigation, unknown keys) is
+	* dropped. `thumbs`/`speed`/`observer` stay plugin-owned.
+	*
+	* @param {*} raw         Parsed data-options (untrusted).
+	* @param {boolean} navEnabled  Trusted plugin signal (arrow element present).
+	* @return {Object}
+	*/
+	function rtwpvgBuildMainOptions(raw, navEnabled) {
+		raw = raw && "object" === typeof raw ? raw : {};
+		return {
+			observer: true,
+			speed: 400,
+			slidesPerView: rtwpvgIntClamp(raw.slidesPerView, 1, 20, 1),
+			autoHeight: rtwpvgBool(raw.autoHeight, false),
+			effect: rtwpvgEnum(raw.effect, RTWPVG_MAIN_EFFECTS, "slide"),
+			navigation: navEnabled ? {
+				nextEl: RTWPVG_MAIN_NAV.nextEl,
+				prevEl: RTWPVG_MAIN_NAV.prevEl
+			} : false
+		};
+	}
+	/**
+	* Build a trusted thumbnail-slider configuration from untrusted DOM options.
+	* autoplay and pagination are always forced off; navigation selectors are
+	* always plugin constants; breakpoints are rebuilt via the restricted map.
+	*
+	* @param {*} raw  Parsed data-options (untrusted).
+	* @return {Object}
+	*/
+	function rtwpvgBuildThumbOptions(raw) {
+		raw = raw && "object" === typeof raw ? raw : {};
+		return {
+			observer: true,
+			speed: 400,
+			rtl: rtwpvgBool(raw.rtl, false),
+			loop: rtwpvgBool(raw.loop, false),
+			autoplay: false,
+			pagination: false,
+			centeredSlides: rtwpvgBool(raw.centeredSlides, false),
+			centeredSlidesBounds: rtwpvgBool(raw.centeredSlidesBounds, false),
+			watchSlidesProgress: rtwpvgBool(raw.watchSlidesProgress, true),
+			slideToClickedSlide: rtwpvgBool(raw.slideToClickedSlide, false),
+			direction: rtwpvgEnum(raw.direction, RTWPVG_THUMB_DIRECTIONS, "horizontal"),
+			spaceBetween: rtwpvgIntClamp(raw.spaceBetween, 0, 1e3, 0),
+			navigation: {
+				nextEl: RTWPVG_THUMB_NAV.nextEl,
+				prevEl: RTWPVG_THUMB_NAV.prevEl
+			},
+			breakpoints: rtwpvgBuildBreakpoints(raw.breakpoints)
+		};
+	}
 	/**
 	* @param $slider
 	* @constructor
@@ -39,8 +183,9 @@
 		this._slider = $(".rtwpvg-slider", this._item);
 		this._thumbnail = $(".rtwpvg-thumbnail-slider", this._item);
 		this.initial_load = true;
-		this.thumbSliderOptionsValue = this._thumbnail.data("options") ? this._thumbnail.data("options") : {};
-		this.mainSliderOptionsValue = this._slider.data("options") ? this._slider.data("options") : {};
+		this.thumbSliderOptionsValue = rtwpvgBuildThumbOptions(this._thumbnail.data("options"));
+		var _mainNavEnabled = this._slider.find(".rtwpvg-slider-next-arrow, .rtwpvg-slider-prev-arrow").length > 0;
+		this.mainSliderOptionsValue = rtwpvgBuildMainOptions(this._slider.data("options"), _mainNavEnabled);
 		this.sliderThumbnailPosition = this._item.data("thumbnail_position");
 		this.isSlide_vertical = "left" === this.sliderThumbnailPosition || "right" === this.sliderThumbnailPosition;
 		this.is_vertical = !!this.thumbSliderOptionsValue.vertical;
@@ -96,11 +241,11 @@
 			if (existingThumbSwiper) existingThumbSwiper.destroy(true, false);
 			this.swiperThumbnailSlider = null;
 			if (this.enable_thumbnail_slide) {
-				const thumbSliderOptions = Object.assign({}, this.defaultOptions, this.thumbSliderOptionsValue || {});
+				const thumbSliderOptions = Object.assign({}, this.thumbSliderOptionsValue);
 				if (this.$thumbnail) this.swiperThumbnailSlider = new Swiper(this.$thumbnail, thumbSliderOptions);
 			}
 			this.swiperSlider = null;
-			const mainSliderOptions = Object.assign({}, this.defaultOptions, this.mainSliderOptionsValue || {});
+			const mainSliderOptions = Object.assign({}, this.mainSliderOptionsValue);
 			if (!this.swiperThumbnailSlider) delete mainSliderOptions.thumbs;
 			else mainSliderOptions.thumbs = { swiper: this.swiperThumbnailSlider };
 			if (this.$slider) this.swiperSlider = new Swiper(this.$slider, mainSliderOptions);
@@ -114,7 +259,7 @@
 			if (this.isSlide_vertical && this.enable_thumbnail_slide) {
 				var setVerticalHeight = function() {
 					var configured = that.getSlidesPerView();
-					var gap = that.swiperThumbnailSlider && that.swiperThumbnailSlider.params ? that.swiperThumbnailSlider.params.spaceBetween || 0 : parseInt(that._thumbnail.data("options")?.spaceBetween) || 0;
+					var gap = that.swiperThumbnailSlider && that.swiperThumbnailSlider.params ? that.swiperThumbnailSlider.params.spaceBetween || 0 : that.thumbSliderOptionsValue.spaceBetween || 0;
 					var $slides = that._thumbnail.find(".swiper-slide");
 					if (!$slides.length || !configured) return;
 					var imageCount = $slides.length;
@@ -248,7 +393,7 @@
 					gap = this.swiperThumbnailSlider.params.spaceBetween || 0;
 				} else {
 					slidesPerView = this.getSlidesPerView();
-					gap = parseInt(this._thumbnail.data("options")?.spaceBetween) || 0;
+					gap = this.thumbSliderOptionsValue.spaceBetween || 0;
 				}
 				var $slides = this._thumbnail.find(".swiper-slide");
 				var visibleCount = Math.min(slidesPerView, $slides.length);
@@ -267,7 +412,7 @@
 		* @return {number}
 		*/
 		this.getSlidesPerView = function() {
-			var breakpoints = (this._thumbnail.data("options") || {}).breakpoints || {};
+			var breakpoints = (this.thumbSliderOptionsValue || {}).breakpoints || {};
 			var keys = Object.keys(breakpoints).map(Number).sort(function(a, b) {
 				return a - b;
 			});
@@ -284,7 +429,7 @@
 		*/
 		this.setDeactiveThumbnailHeight = function() {
 			var that = this;
-			var gap = parseInt(this._thumbnail.data("options")?.spaceBetween) || 0;
+			var gap = this.thumbSliderOptionsValue.spaceBetween || 0;
 			var $slides = this._thumbnail.find(".swiper-slide");
 			var calcHeight = function() {
 				var slidesPerView = that.getSlidesPerView();
@@ -507,8 +652,8 @@
 					this._target.addClass("rtwpvg-has-product-thumbnail");
 					this._thumbnail.find(".swiper-wrapper").html(thumbnail_html);
 					if (this.enable_thumbnail_slide) {
-						var thumbOpts = this._thumbnail.data("options") || {};
-						var gap = parseInt(thumbOpts.spaceBetween) || 0;
+						var thumbOpts = this.thumbSliderOptionsValue || {};
+						var gap = thumbOpts.spaceBetween || 0;
 						var $newSlides = this._thumbnail.find(".swiper-slide");
 						if (gap > 0) {
 							var marginProp = "vertical" === thumbOpts.direction || this.isSlide_vertical ? "margin-bottom" : thumbOpts.rtl ? "margin-left" : "margin-right";

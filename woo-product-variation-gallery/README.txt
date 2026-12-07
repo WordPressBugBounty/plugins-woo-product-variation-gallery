@@ -2,9 +2,9 @@
 Contributors: techlabpro1, mamunnu
 Tags: product variation gallery, woocommerce variation image gallery, additional variation image gallery, product variation image gallery, product variation image
 Requires at least: 6.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.4.6
+Stable tag: 2.4.7
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
 
@@ -131,6 +131,10 @@ Please report security bugs found in the source code of the undefined plugin thr
 9. Tools Settings
 
 == Changelog ==
+
+= 2.4.7 (Dec 06, 2026) =
+
+Fixed: Prevented untrusted gallery settings from injecting unsafe slider content.
 
 = 2.4.6 (Sep 21, 2026) =
 
